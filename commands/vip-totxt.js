@@ -4,7 +4,7 @@ import path from "path";
 export default function (bot) {
   const sessions = {};
 
-  bot.onText(/^\/vcftotxt$/, (msg) => {
+  bot.onText(/^\/(to_txt|vcftotxt)$/i, (msg) => {
     const chatId = msg.chat.id;
     const userId = msg.from.id;
     const role = bot.getRole(userId);
@@ -12,7 +12,7 @@ export default function (bot) {
     if (!["owner", "admin", "vip"].includes(role)) {
       return bot.sendMessage(
         chatId,
-        "❌ Kamu tidak punya akses ke fitur ini.\n\nHubungi @oktodev untuk upgrade ke VIP.",
+        "Kamu tidak punya akses ke fitur ini.\n\nHubungi @oktodev untuk upgrade ke VIP.",
         { parse_mode: "HTML" }
       );
     }
@@ -20,7 +20,11 @@ export default function (bot) {
     sessions[userId] = { step: 1 };
     bot.sendMessage(
       chatId,
-      "📂 <b>Kirim file .vcf yang ingin kamu ubah menjadi file .txt</b>\n\nKetik <code>batal</code> untuk membatalkan.",
+      `<b>KONVERSI VCF KE TXT</b>
+
+Kirim file .vcf yang ingin kamu ubah menjadi TXT.
+
+Ketik <code>batal</code> untuk membatalkan.`,
       { parse_mode: "HTML" }
     );
   });
@@ -35,11 +39,11 @@ export default function (bot) {
     if (session.step === 1) {
       if (/^batal$/i.test(text)) {
         delete sessions[userId];
-        return bot.sendMessage(chatId, "❌ Proses dibatalkan.");
+        return bot.sendMessage(chatId, "Proses dibatalkan.");
       }
 
       if (!msg.document || !msg.document.file_name.endsWith(".vcf")) {
-        return bot.sendMessage(chatId, "⚠️ Kirim file dengan ekstensi .vcf!");
+        return bot.sendMessage(chatId, "Kirim file dengan ekstensi .vcf!");
       }
 
       const fileId = msg.document.file_id;
@@ -47,7 +51,7 @@ export default function (bot) {
       const filePath = `https://api.telegram.org/file/bot${bot.token}/${file.file_path}`;
       const res = await fetch(filePath);
       const buffer = await res.arrayBuffer();
-      const localPath = path.join(process.cwd(), msg.document.file_name);
+      const localPath = path.join(process.cwd(), `temp_${userId}_${Date.now()}.vcf`);
       fs.writeFileSync(localPath, Buffer.from(buffer));
 
       session.file = localPath;
@@ -56,16 +60,18 @@ export default function (bot) {
 
       return bot.sendMessage(
         chatId,
-        "📝 <b>Masukkan nama file baru (tanpa .txt)</b>\nKetik <code>skip</code> untuk gunakan nama sama.",
+        `<b>Masukkan nama file baru</b> (tanpa .txt)
+
+Ketik <code>skip</code> untuk gunakan nama: <code>${session.originalName}</code>`,
         { parse_mode: "HTML" }
       );
     }
 
     if (session.step === 2) {
       if (/^batal$/i.test(text)) {
-        fs.unlinkSync(session.file);
+        cleanupFile(session.file);
         delete sessions[userId];
-        return bot.sendMessage(chatId, "❌ Proses dibatalkan.");
+        return bot.sendMessage(chatId, "Proses dibatalkan.");
       }
 
       const outputName = /^skip$/i.test(text)
@@ -78,9 +84,9 @@ export default function (bot) {
         const numbers = matches.map((m) => m.replace(/.*:/, ""));
 
         if (numbers.length === 0) {
-          fs.unlinkSync(session.file);
+          cleanupFile(session.file);
           delete sessions[userId];
-          return bot.sendMessage(chatId, "⚠️ Tidak ditemukan nomor telepon di file!");
+          return bot.sendMessage(chatId, "Tidak ditemukan nomor telepon di file!");
         }
 
         const outputFile = `${outputName}.txt`;
@@ -90,18 +96,29 @@ export default function (bot) {
         await bot.sendDocument(chatId, outputPath);
         await bot.sendMessage(
           chatId,
-          `✅ <b>File TXT berhasil dibuat!</b>\nNama file: <code>${outputFile}</code>`,
+          `<b>File TXT berhasil dibuat!</b>
+
+Nama file: <code>${outputFile}</code>
+Total nomor: ${numbers.length}`,
           { parse_mode: "HTML" }
         );
 
-        fs.unlinkSync(outputPath);
-        fs.unlinkSync(session.file);
+        cleanupFile(outputPath);
+        cleanupFile(session.file);
       } catch (err) {
         console.error("Gagal convert:", err);
-        bot.sendMessage(chatId, "⚠️ Terjadi kesalahan saat konversi file.");
+        bot.sendMessage(chatId, "Terjadi kesalahan saat konversi file.");
       }
 
       delete sessions[userId];
     }
   });
+}
+
+function cleanupFile(filePath) {
+  try {
+    if (filePath && fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch {}
 }
